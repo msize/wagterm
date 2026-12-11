@@ -520,18 +520,26 @@ internal partial class Program
         RequestRedraw();
     }
 
-    /// <summary>Encode a cell or SGR-Pixels mouse event and send it to the child.</summary>
+    /// <summary>Send a mouse event to the active pane, with selection handling in SendMouseTo.</summary>
     private void SendMouse(int btn, int dipX, int dipY, int deviceX, int deviceY, bool press)
     {
         if (ActiveSurface() is { } pane)
             SendMouseTo(pane, ActivePaneView(), btn, dipX, dipY, deviceX, deviceY, press);
     }
 
+    /// <summary>Encode a cell or SGR-Pixels mouse event and send it to the pane's child.
+    /// An application-owned left press also clears local selection and exits mark mode for the active surface.</summary>
     private void SendMouseTo(Pane pane, (float ox, float oy, float cw, float ch) view,
         int btn, int dipX, int dipY, int deviceX, int deviceY, bool press)
     {
         var em = pane.S.Emulator;
         if (em is null || !em.MouseReporting) return;
+        if (btn == 0 && press && pane.HasSel)
+        {
+            pane.ClearSel();
+            if (_markMode && ReferenceEquals(pane, ActiveSurface())) _markMode = false;
+            RequestRedraw();
+        }
         var (ox, oy, cw, ch) = view;
         string seq = MouseReport.EncodePointer(
             btn, dipX, dipY, deviceX, deviceY, ox, oy, cw, ch, Scale,

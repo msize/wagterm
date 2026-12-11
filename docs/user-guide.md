@@ -133,6 +133,8 @@
 - **Mouse in TUIs**: mouse-tracking applications receive left clicks, drags and double-clicks.
   Ctrl+click opens hovered links. Hold Shift to select text with WagTerm instead: Shift+double-click
   selects a word, and Shift+click or Shift+drag extends an existing selection.
+  A plain click or drag goes to the app and clears WagTerm's selection in that pane. Copy a Shift
+  selection before clicking back into the app, or enable `copy-on-select`.
 - **Default Terminal Application**: register wagterm from *Settings → General* (per-user, no admin,
   one-click revert) and every console app you launch — `cmd` from Win+R, double-clicked `.exe`s —
   opens as an wagterm session via the ConPTY handoff, titled by the app.

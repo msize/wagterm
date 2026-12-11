@@ -52,6 +52,107 @@ public class SessionInputTests
     }
 
     [Theory]
+    [InlineData(1000, false)] [InlineData(1002, false)] [InlineData(1003, false)]
+    [InlineData(1000, true)] [InlineData(1002, true)] [InlineData(1003, true)]
+    public void ActualAppClickOrDragClearsShiftSelection(int mode, bool drag)
+    {
+        using var mouse = new MouseHarness(mode);
+        mouse.SetShift(true);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDOWN);
+        mouse.Dispatch(MouseHarness.WM_MOUSEMOVE, x: 132, buttons: 1);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP, x: 132);
+        Assert.True(mouse.HasSelection);
+        Assert.Equal("", mouse.Session.Input);
+
+        mouse.SetShift(false);
+        mouse.Set("_redrawPending", 0);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDOWN, x: 180, y: 116);
+        Assert.False(mouse.HasSelection);
+        Assert.Equal(1, mouse.Get<int>("_redrawPending"));
+        if (drag) mouse.Dispatch(MouseHarness.WM_MOUSEMOVE, x: 188, y: 116, buttons: 1);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP, x: drag ? 188 : 180, y: 116);
+
+        var view = ((float ox, float oy, float cw, float ch))mouse.Call("ActivePaneView")!;
+        string Report(int button, int x, bool press) => MouseReport.EncodePointer(button, x, 116, x, 116,
+            view.ox, view.oy, view.cw, view.ch, 1f, 80, 24, press, true, false);
+        Assert.Equal(Report(0, 180, true) + (drag && mode != 1000 ? Report(32, 188, true) : "")
+            + Report(0, drag ? 188 : 180, false), mouse.Session.Input);
+        Assert.False(mouse.HasSelection);
+    }
+
+    [Theory]
+    [InlineData(1000)] [InlineData(1002)] [InlineData(1003)]
+    public void ActualAppDoubleClickClearsSelectionWhenShiftReleasedBetweenClicks(int mode)
+    {
+        using var mouse = new MouseHarness(mode);
+        mouse.SetShift(true);
+        mouse.DoubleClick();
+        mouse.Set("_clickCount", 0);
+        // A Shift click extends the selection. Releasing Shift makes the next DBLCLK press app-owned.
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDOWN);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP);
+        Assert.True(mouse.HasSelection);
+
+        mouse.SetShift(false);
+        mouse.Set("_redrawPending", 0);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDBLCLK);
+        Assert.False(mouse.HasSelection);
+        Assert.Equal(1, mouse.Get<int>("_redrawPending"));
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP);
+        var view = ((float ox, float oy, float cw, float ch))mouse.Call("ActivePaneView")!;
+        string Report(bool press) => MouseReport.EncodePointer(0, 100, 100, 100, 100,
+            view.ox, view.oy, view.cw, view.ch, 1f, 80, 24, press, true, false);
+        Assert.Equal(Report(true) + Report(false), mouse.Session.Input);
+        Assert.False(mouse.HasSelection);
+    }
+
+    [Theory]
+    [InlineData(1000)] [InlineData(1002)] [InlineData(1003)]
+    public void ActualAppClickExitsMarkModeAndFollowingKeyReachesApp(int mode)
+    {
+        using var mouse = new MouseHarness(mode);
+        mouse.Call("ToggleMarkMode");
+        Assert.True(mouse.Get<bool>("_markMode"));
+        Assert.True(mouse.HasSelection);
+
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDOWN);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP);
+        Assert.False(mouse.Get<bool>("_markMode"));
+        Assert.False(mouse.HasSelection);
+
+        mouse.Session.Input = "";
+        Assert.True((bool)mouse.Call("OnKeyDown", 0x27 /* Right */)!);
+        Assert.Equal("\x1b[C", mouse.Session.Input);
+        Assert.False(mouse.HasSelection);
+    }
+
+    [Theory]
+    [InlineData(1000)] [InlineData(1002)] [InlineData(1003)]
+    public void ActualAppHoverAndWheelKeepShiftSelection(int mode)
+    {
+        using var mouse = new MouseHarness(mode);
+        mouse.SetShift(true);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDOWN);
+        mouse.Dispatch(MouseHarness.WM_MOUSEMOVE, x: 132, buttons: 1);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP, x: 132);
+        Assert.True(mouse.HasSelection);
+        Assert.Equal("", mouse.Session.Input);
+
+        mouse.SetShift(false);
+        mouse.Dispatch(MouseHarness.WM_MOUSEMOVE);
+        Assert.True(mouse.HasSelection);
+        var view = ((float ox, float oy, float cw, float ch))mouse.Call("ActivePaneView")!;
+        string Report(int button) => MouseReport.EncodePointer(button, 100, 100, 100, 100,
+            view.ox, view.oy, view.cw, view.ch, 1f, 80, 24, true, true, false);
+        if (mode == 1003) Assert.Contains(Report(35), mouse.Session.Input);
+
+        // The test popup's client and screen origins are both (0, 0).
+        mouse.Dispatch(MouseHarness.WM_MOUSEWHEEL, buttons: 120 << 16);
+        Assert.True(mouse.HasSelection);
+        Assert.EndsWith(Report(64), mouse.Session.Input);
+    }
+
+    [Theory]
     [InlineData("_setOpen")] [InlineData("_helpOpen")] [InlineData("_palette")]
     public void ActualDoubleClickDoesNotReachContentUnderModalUi(string field)
     {
@@ -183,7 +284,8 @@ public class SessionInputTests
     private sealed class MouseHarness : IDisposable
     {
         public const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-        public const uint WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203, WM_MOUSEMOVE = 0x0200;
+        public const uint WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203,
+            WM_MOUSEMOVE = 0x0200, WM_MOUSEWHEEL = 0x020a;
         public readonly InputSession Session = new();
         public readonly object App, Pane;
         private readonly IntPtr _hwnd;
@@ -217,6 +319,8 @@ public class SessionInputTests
                 Set("_uia", _uia);
                 var names = program.GetField("_sidebarNames", Flags)!;
                 names.SetValue(App, Activator.CreateInstance(names.FieldType));
+                var menus = program.GetField("_menuLevels", Flags)!;
+                menus.SetValue(App, Activator.CreateInstance(menus.FieldType));
                 _config.SetValue(null, new TerminalConfig { CopyOnSelect = false });
                 // Avoid DirectWrite while retaining a real client area and a selectable text row.
                 _metrics.Add(987f, Activator.CreateInstance(_metrics.GetType().GetGenericArguments()[1], [null, 8f, 16f]));
@@ -230,6 +334,7 @@ public class SessionInputTests
         }
 
         public void Set(string field, object value) => App.GetType().GetField(field, Flags)!.SetValue(App, value);
+        public T Get<T>(string field) => (T)App.GetType().GetField(field, Flags)!.GetValue(App)!;
         public object? Call(string name, object? arg1 = null, object? arg2 = null, bool isStatic = false)
             => App.GetType().GetMethod(name, isStatic ? BindingFlags.Static | BindingFlags.NonPublic : Flags)!
                 .Invoke(isStatic ? null : App, arg1 is null ? [] : arg2 is null ? [arg1] : [arg1, arg2]);
