@@ -356,7 +356,7 @@ internal partial class Program
             ? baseFmt
             : StyledFormat(baseFmt.FontSize, (style & CellAttributes.Bold) != 0, (style & CellAttributes.Italic) != 0);
 
-    private void RenderTerminal(ISession session, float ox, float oy, IDWriteTextFormat fmt, float cw, float ch, int scrollOffset, Pane? selPane = null)
+    private void RenderTerminal(ISession session, float ox, float oy, IDWriteTextFormat fmt, float cw, float ch, Pane? selPane = null)
     {
         var rt = _rt!;
         var brush = _brush!;
@@ -377,9 +377,13 @@ internal partial class Program
         int cols, rows, hist, off;
         bool cursorVisible; int cursorCol, cursorRow, cursorShape;
         bool drawImages;
+        int scrollOffset = 0, newBelow = 0;   // a pane-less terminal (dashboard tile) shows its live bottom
         (int PromptLine, int? ExitCode)[] marks;
         lock (session.SyncRoot)
         {
+            // Sample the offset in the same lock as the history: its getter reconciles output fed since
+            // the last notification, so this frame never pairs new history with an old offset.
+            if (selPane is not null) { scrollOffset = selPane.ScrollOffset; newBelow = selPane.NewBelow; }
             em.CellPixelWidth = Math.Max(1, (int)cw); em.CellPixelHeight = Math.Max(1, (int)ch);  // for sixel cell-span
             var screen = em.Screen;
             cols = screen.Cols; rows = screen.Rows;
@@ -602,7 +606,32 @@ internal partial class Program
                     }
                 }
             }
+
+            if (selPane is not null) DrawNewBelowPill(selPane, ox, oy, cols * cw, rows * ch, Math.Min(newBelow, off));
         }
+    }
+
+    /// <summary>While a pane is scrolled back and output keeps arriving below the view (the view stays
+    /// put, see Pane.SyncScroll), a pill at the bottom of the pane counts the <paramref name="n"/> new
+    /// lines still below it; clicking it returns to the live bottom.</summary>
+    private void DrawNewBelowPill(Pane pane, float ox, float oy, float pw, float ph, int n)
+    {
+        pane.NewBelowPill = default;
+        if (n <= 0) return;
+        var rt = _rt!; var brush = _brush!;
+        string txt = n == 1 ? "↓ 1 new line" : $"↓ {n} new lines";
+        float tw = MeasureText(txt, _uiSmall) + 24f, th = 24f;
+        if (tw > pw - 16f || th > ph - 16f) return;   // a pane too small to hold it
+        float x = ox + (pw - tw) / 2f, y = oy + ph - th - 10f;
+        var r = new Rect(x, y, tw, th);
+        brush.Color = WithA(ChromeAccent, 0.95f);
+        rt.FillRoundedRectangle(new RoundedRectangle { Rect = r, RadiusX = 12f, RadiusY = 12f }, brush);
+        brush.Color = new Color4(1f, 1f, 1f, 1f);
+        using var layout = _dwrite.CreateTextLayout(txt, _uiSmall, tw, th);
+        layout.TextAlignment = TextAlignment.Center;
+        layout.ParagraphAlignment = ParagraphAlignment.Center;
+        rt.DrawTextLayout(new System.Numerics.Vector2(x, y), layout, brush, DrawTextOptions.Clip);
+        pane.NewBelowPill = r;
     }
 
     private void RenderBody()
@@ -646,7 +675,7 @@ internal partial class Program
             var (fmt, cw, ch) = Metrics(_cover.FontSize);
             // The scratch terminal keeps its owning session's watermark, so the pane isn't unidentified (#275).
             if (_coverKind == 1 && OwningSes(_cover) is { } scratchOwner) DrawWatermark(scratchOwner, ox, oy, cw0, ch0);
-            RenderTerminal(_cover.S, ox, oy, fmt, cw, ch, _cover.ScrollOffset, _cover);
+            RenderTerminal(_cover.S, ox, oy, fmt, cw, ch, _cover);
             DrawCoverBadge(rt, brush, ox + cw0, oy);
             if (_coverKind == 3 && _ovlOwner is { } fullOwner) DrawOverlayFooter(rt, brush, CoverRect(), fullOwner.Overlay);
         }
@@ -662,7 +691,7 @@ internal partial class Program
                 brush.Color = C4(_theme.DefaultBackground);                  // opaque panel
                 rt.FillRectangle(new Rect(fx, fy, fw, fh), brush);
                 var (fmt, cw, ch) = Metrics(_cover!.FontSize);
-                RenderTerminal(_cover.S, fx, fy, fmt, cw, ch, _cover.ScrollOffset, _cover);
+                RenderTerminal(_cover.S, fx, fy, fmt, cw, ch, _cover);
                 brush.Color = ChromeAccent;                                  // 1px frame
                 rt.DrawRectangle(new Rect(fx - 1f, fy - 1f, fw + 2f, fh + 2f), brush, 1f);
                 DrawCoverBadge(rt, brush, fx + fw, fy);
@@ -753,7 +782,7 @@ internal partial class Program
                 brush.Color = C4(_theme.DefaultBackground);
                 rt.FillRectangle(new Rect(ox, oy, pw, ph), brush);
             }
-            RenderTerminal(surface.S, ox, oy, fmt, cw, ch, surface.ScrollOffset, surface);
+            RenderTerminal(surface.S, ox, oy, fmt, cw, ch, surface);
             if (overlaid)
             {
                 DrawBadge(rt, brush, "overlay", ox + pw, oy, closeBox: false);

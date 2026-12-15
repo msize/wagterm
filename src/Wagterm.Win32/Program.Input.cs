@@ -105,10 +105,7 @@ internal partial class Program
             if (p.ScrollOffset != 0) { p.ScrollOffset = 0; RequestRedraw(); }
             return true;
         }
-        int hist = p.S.Emulator.HistoryCount;
-        int no = deltaLines == int.MaxValue ? hist : deltaLines == int.MinValue ? 0
-               : Math.Clamp(p.ScrollOffset + deltaLines, 0, hist);
-        if (no != p.ScrollOffset) { p.ScrollOffset = no; RequestRedraw(); }
+        if (p.ScrollBy(deltaLines)) RequestRedraw();   // ±int.MaxValue clamp to oldest / live bottom
         return true;
     }
 
@@ -671,12 +668,12 @@ internal partial class Program
     private (int line, int col) CellAtPx(Pane pane, float ox, float oy, float cw, float ch, int px, int py)
     {
         var em = pane.S.Emulator;
-        int cols, rows, hist; bool alt;
-        lock (pane.S.SyncRoot) { cols = em.Screen.Cols; rows = em.Screen.Rows; hist = em.HistoryCount; alt = em.IsAltScreen; }
+        int cols, rows, hist, scroll; bool alt;
+        lock (pane.S.SyncRoot) { cols = em.Screen.Cols; rows = em.Screen.Rows; hist = em.HistoryCount; alt = em.IsAltScreen; scroll = pane.ScrollOffset; }
         // The alt screen shows no history, so the renderer pins its offset to 0 (Program.Render.cs)
         // and so must this: mapping a click through a stale offset would name history rows that are
         // not on screen — a selection nothing highlights, which Ctrl+C would then copy.
-        int off = alt ? 0 : Math.Clamp(pane.ScrollOffset, 0, hist);
+        int off = alt ? 0 : Math.Clamp(scroll, 0, hist);
         int vr = Math.Clamp((int)((py - oy) / ch), 0, rows - 1);
         int col = Math.Clamp((int)((px - ox) / cw), 0, cols - 1);
         int line = Math.Clamp(hist - off + vr, 0, hist + rows - 1);
@@ -1008,19 +1005,26 @@ internal partial class Program
     private void SelAutoscrollTick()
     {
         if (!_selecting || _selAutoDir == 0 || _selPane is not { } sp || PaneBox(sp) is not { } bx) { StopSelAutoscroll(); return; }
-        int cols, rows, hist; bool alt;
+        // One lock from the history sample to the selection end: output fed in between would move the
+        // offset (Pane.SyncScroll) under a history count already read, and the end would name rows
+        // above the visible edge.
         lock (sp.S.SyncRoot)
-        { cols = sp.S.Emulator.Screen.Cols; rows = sp.S.Emulator.Screen.Rows; hist = sp.S.Emulator.HistoryCount; alt = sp.S.Emulator.IsAltScreen; }
-        // dir -1 (mouse above) reveals older lines -> larger ScrollOffset; dir +1 (below) -> smaller.
-        // The alt screen has nothing to reveal: dragging past its top edge extends the selection to
-        // the top visible row and stops, instead of accumulating an offset that is never rendered
-        // and walking the selection down into main-screen history.
-        int no = alt ? 0 : Math.Clamp(sp.ScrollOffset - _selAutoDir, 0, hist);
-        if (!alt) sp.ScrollOffset = no;
-        int vr = _selAutoDir < 0 ? 0 : rows - 1;                      // extend to the top/bottom visible row
-        int line = Math.Clamp(hist - no + vr, 0, hist + rows - 1);
-        int col = Math.Clamp((int)((_selMouseX - bx.ox) / bx.cw), 0, cols - 1);
-        UpdateSelect(sp, line, col);
+        {
+            var em = sp.S.Emulator;
+            int cols = em.Screen.Cols, rows = em.Screen.Rows;
+            bool alt = em.IsAltScreen;
+            // dir -1 (mouse above) reveals older lines -> larger ScrollOffset; dir +1 (below) -> smaller.
+            // The alt screen has nothing to reveal: dragging past its top edge extends the selection to
+            // the top visible row and stops, instead of accumulating an offset that is never rendered
+            // and walking the selection down into main-screen history.
+            if (!alt) sp.ScrollBy(-_selAutoDir);
+            int hist = em.HistoryCount;
+            int no = alt ? 0 : sp.ScrollOffset;
+            int vr = _selAutoDir < 0 ? 0 : rows - 1;                      // extend to the top/bottom visible row
+            int line = Math.Clamp(hist - no + vr, 0, hist + rows - 1);
+            int col = Math.Clamp((int)((_selMouseX - bx.ox) / bx.cw), 0, cols - 1);
+            UpdateSelect(sp, line, col);
+        }
         RequestRedraw();
     }
 

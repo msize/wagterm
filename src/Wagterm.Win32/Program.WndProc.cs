@@ -477,6 +477,14 @@ internal partial class Program
                     int di = _cover is null ? DividerAt(mx, my) : -1;
                     if (di >= 0) { _divDragging = true; _divLeft = di; SetCapture(hwnd); return IntPtr.Zero; }
                     if (_cover is null) FocusPaneAt(mx, my); // covers capture the whole content region
+                    // The "new lines" pill of a scrolled-back pane: back to the live bottom. Never reaches the app.
+                    if (PaneAt(mx, my) is { } hp && hp.pane.NewBelowPill is { Width: > 0 } pill &&
+                        mx >= pill.Left && mx <= pill.Right && my >= pill.Top && my <= pill.Bottom)
+                    {
+                        hp.pane.ScrollOffset = 0; hp.pane.NewBelowPill = default;   // also clears the count
+                        RequestRedraw();
+                        return IntPtr.Zero;
+                    }
                     // Ctrl+click on a hovered link opens it (never starts a selection or reaches the app).
                     if (KeyDown(VK_CONTROL) && _linkUrl is { } lurl) { OpenLink(lurl); return IntPtr.Zero; }
                     bool shiftDn = KeyDown(VK_SHIFT);
@@ -656,10 +664,8 @@ internal partial class Program
                         // The alt screen shows no history: an offset accumulated here would
                         // never be rendered, and silently move where clicks land.
                         if (p.S.Emulator.IsAltScreen) return IntPtr.Zero;
-                        int histN = p.S.Emulator.HistoryCount;
                         int dir = HiWord(wParam) > 0 ? 1 : -1; // wheel up scrolls back into history
-                        int no = Math.Clamp(p.ScrollOffset + dir * Math.Clamp(_config.ScrollSpeed, 1, 10), 0, histN);
-                        if (no != p.ScrollOffset) { p.ScrollOffset = no; RequestRedraw(); }
+                        if (p.ScrollBy(dir * Math.Clamp(_config.ScrollSpeed, 1, 10))) RequestRedraw();
                     }
                     return IntPtr.Zero;
                 }

@@ -81,9 +81,13 @@ internal partial class Program
         var pane = new Pane { Id = paneId, S = session, StartCwd = cwd, FontSize = fontSize,
             FontZoomed = fontSize != (float)_config.FontSize,
             ProfileShell = sessionCommand is null && handoff is null && string.IsNullOrWhiteSpace(command) };
-        // New output snaps this pane back to the live bottom when the buffer ACTUALLY scrolled (a line
-        // pushed into history) — not on every repaint. TUIs like Claude Code redraw in place without
-        // scrolling, so a mouse selection survives those frames. #copy-selection
+        // A session that already has history (a reattached pty-host session) starts reconciled.
+        lock (session.SyncRoot) pane.LastScrollGen = session.Emulator.ScrollGeneration;
+        // A pane at the live bottom follows the output. A pane scrolled back STAYS on the text it shows
+        // (Pane.SyncScroll), so reading an earlier part of an agent's transcript is not yanked to the
+        // bottom by each new line. Lines arriving below the view are counted for the "new lines" pill;
+        // typing (Send) or Shift+End returns to the bottom. The renderer reconciles too, under the same
+        // lock, so a frame never pairs new history with an old offset. #copy-selection
         //
         // Scrolling used to DROP the selection outright here, which made Ctrl+C-copies-the-selection
         // close to unusable next to a running agent: the agent prints, the selection you just made is
@@ -96,8 +100,7 @@ internal partial class Program
         // content, and the sidebar title catches up on the next paint (cursor blink at the latest).
         session.OutputReceived += () =>
         {
-            long gen = session.Emulator.ScrollGeneration;
-            if (gen != pane.LastScrollGen) { pane.LastScrollGen = gen; pane.ScrollOffset = 0; }
+            lock (session.SyncRoot) pane.SyncScroll();
             // Synchronized output (DECSET ?2026): while the app is mid-frame, defer painting so a
             // partial redraw never reaches the screen — the closing 2026l chunk clears the mode and
             // paints the frame atomically. The cursor-blink InvalidateRect still repaints within ~one

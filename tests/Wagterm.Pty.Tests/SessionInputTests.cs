@@ -216,7 +216,7 @@ public class SessionInputTests
         static System.Collections.IList List(object o, string name) => (System.Collections.IList)o.GetType().GetField(name)!.GetValue(o)!;
         var ws = Make("Workspace"); var ses = Make("Ses");
         var pane = Make("Pane"); var sibling = Make("Pane");
-        Set(pane, "S", active); Set(pane, "ReadOnly", !closed); Set(pane, "HasSel", true); Set(pane, "ScrollOffset", 5);
+        Set(pane, "S", active); Set(pane, "ReadOnly", !closed); Set(pane, "HasSel", true); SetOffset(pane, 5);
         Set(sibling, "S", live); Set(ses, "Ws", ws);
         List(ses, "Panes").Add(pane); List(ses, "Panes").Add(sibling); List(ws, "Sessions").Add(ses);
         Set(app, "_active", ses); Set(app, "_session", active); Set(app, "_broadcast", true);
@@ -227,7 +227,129 @@ public class SessionInputTests
         else Assert.False(Assert.IsType<bool>(result));
         Assert.Equal(0, active.Attempts); Assert.Equal(command ? "payload\r" : "payload", live.Input);
         Assert.True((bool)pane.GetType().GetField("HasSel")!.GetValue(pane)!);
-        Assert.Equal(5, pane.GetType().GetField("ScrollOffset")!.GetValue(pane));
+        Assert.Equal(5, Offset(pane));
+    }
+
+    private static int Offset(object pane) => (int)pane.GetType().GetProperty("ScrollOffset")!.GetValue(pane)!;
+    private static void SetOffset(object pane, int value) => pane.GetType().GetProperty("ScrollOffset")!.SetValue(pane, value);
+    /// <summary>The count as a frame reads it: after the offset getter, which reconciles pending output.</summary>
+    private static int NewBelow(object pane) { _ = Offset(pane); return (int)pane.GetType().GetField("NewBelow")!.GetValue(pane)!; }
+
+    private static void InjectLines(MouseHarness mouse, int from, int to)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = from; i <= to; i++) sb.Append($"\r\nL{i}");
+        mouse.Session.Inject(System.Text.Encoding.ASCII.GetBytes(sb.ToString()));
+    }
+
+    /// <summary>The top row a pane scrolled back by <paramref name="off"/> lines shows.</summary>
+    private static string TopRow(MouseHarness mouse, int off)
+    {
+        var em = mouse.Session.Emulator;
+        int vi = em.HistoryCount - off;
+        return (vi < em.HistoryCount ? em.DumpHistoryRow(vi) : em.DumpRow(vi - em.HistoryCount)).TrimEnd();
+    }
+
+    [Fact]
+    public void ScrolledBackPaneKeepsItsTextWhenOutputArrivesBeforeTheNotification()
+    {
+        using var mouse = new MouseHarness(0);
+        InjectLines(mouse, 1, 100);
+        SetOffset(mouse.Pane, 20);
+        string top = TopRow(mouse, 20);
+
+        // One multi-line chunk fed, OutputReceived not raised yet: a frame painted now samples the
+        // offset in the same lock as the grown history and must still show the same text.
+        InjectLines(mouse, 101, 130);
+        int off = Offset(mouse.Pane);
+        Assert.Equal(50, off);
+        Assert.Equal(top, TopRow(mouse, off));
+        Assert.Equal(30, NewBelow(mouse.Pane));
+
+        // The late notification changes nothing.
+        mouse.Pane.GetType().GetMethod("SyncScroll")!.Invoke(mouse.Pane, []);
+        Assert.Equal(50, Offset(mouse.Pane));
+        Assert.Equal(30, NewBelow(mouse.Pane));
+    }
+
+    [Fact]
+    public void LiveBottomPaneFollowsOutput()
+    {
+        using var mouse = new MouseHarness(0);
+        InjectLines(mouse, 1, 100);
+        Assert.Equal(0, Offset(mouse.Pane));
+        Assert.Equal(0, NewBelow(mouse.Pane));
+    }
+
+    [Fact]
+    public void ReachingTheBottomClearsTheNewLinesCountWithoutAPaint()
+    {
+        using var mouse = new MouseHarness(0);
+        InjectLines(mouse, 1, 100);
+        SetOffset(mouse.Pane, 20);
+        InjectLines(mouse, 101, 105);
+        Assert.Equal(5, NewBelow(mouse.Pane));
+
+        SetOffset(mouse.Pane, 0);   // Shift+End, typing, the pill
+        SetOffset(mouse.Pane, 10);  // scrolled back up before any frame was painted
+        Assert.Equal(0, NewBelow(mouse.Pane));
+    }
+
+    // Single-threaded: this and the drag test below pin what happens to output fed before the step
+    // (kept, and paired with the history the step samples). They cannot force output INTO the step,
+    // so they do not detect a lock split again; the one-lock shape of ScrollBy / SelAutoscrollTick does.
+    [Theory]
+    [InlineData(3, 33)] [InlineData(-3, 27)] [InlineData(int.MaxValue, -1)] [InlineData(int.MinValue, 0)]
+    public void RelativeScrollKeepsOutputFedBeforeIt(int delta, int expected)
+    {
+        using var mouse = new MouseHarness(0);
+        InjectLines(mouse, 1, 100);
+        SetOffset(mouse.Pane, 20);
+        InjectLines(mouse, 101, 110);   // pending output before the scroll reconciles the offset
+
+        Assert.True((bool)mouse.Call("ScrollActivePane", delta)!);
+
+        int hist = mouse.Session.Emulator.HistoryCount;
+        Assert.Equal(expected < 0 ? hist : expected, Offset(mouse.Pane));
+    }
+
+    [Fact]
+    public void DragAutoscrollExtendsTheSelectionToTheRenderedTopRow()
+    {
+        using var mouse = new MouseHarness(0);
+        InjectLines(mouse, 1, 100);
+        SetOffset(mouse.Pane, 20);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDOWN);   // starts a local selection
+        mouse.Set("_selAutoDir", -1); mouse.Set("_selMouseX", 100);   // held above the pane
+        InjectLines(mouse, 101, 110);   // pending output before the tick samples history and reconciles the offset
+
+        mouse.Call("SelAutoscrollTick");
+
+        int off = Offset(mouse.Pane), hist = mouse.Session.Emulator.HistoryCount;
+        Assert.Equal(31, off);
+        Assert.Equal(hist - off, (int)mouse.Pane.GetType().GetField("SelFocLine")!.GetValue(mouse.Pane)!);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP);
+    }
+
+    [Theory]
+    [InlineData(0)] [InlineData(1000)] [InlineData(1003)]
+    public void NewLinesPillClickReturnsToTheBottomAndNeverReachesTheApp(int mode)
+    {
+        using var mouse = new MouseHarness(mode);
+        InjectLines(mouse, 1, 100);
+        SetOffset(mouse.Pane, 20);
+        InjectLines(mouse, 101, 103);
+        Assert.Equal(3, NewBelow(mouse.Pane));
+        var pill = mouse.Pane.GetType().GetField("NewBelowPill")!;
+        pill.SetValue(mouse.Pane, Activator.CreateInstance(pill.FieldType, 90f, 90f, 40f, 20f));   // as painted
+
+        mouse.Dispatch(MouseHarness.WM_LBUTTONDOWN);
+        mouse.Dispatch(MouseHarness.WM_LBUTTONUP);
+
+        Assert.Equal(0, Offset(mouse.Pane));
+        Assert.Equal(0, NewBelow(mouse.Pane));
+        Assert.Equal("", mouse.Session.Input);
+        Assert.False(mouse.HasSelection);
     }
 
     [Fact]

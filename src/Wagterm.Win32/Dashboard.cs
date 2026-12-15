@@ -114,7 +114,7 @@ internal partial class Program
             // Live terminal preview, clipped to the cell body
             float tx = cx + 4f, ty = cy + labelH + 2f, tw = MathF.Max(1f, cellW - 8f), th = MathF.Max(1f, cellH - labelH - 6f);
             rt.PushAxisAlignedClip(new Rect(tx, ty, tw, th), AntialiasMode.Aliased);
-            RenderTerminal(s.S, tx, ty, fmt, cw, ch, 0);
+            RenderTerminal(s.S, tx, ty, fmt, cw, ch);
             rt.PopAxisAlignedClip();
 
             brush.Color = sel ? ChromeAccent : PalBorder;

@@ -135,6 +135,9 @@
   selects a word, and Shift+click or Shift+drag extends an existing selection.
   A plain click or drag goes to the app and clears WagTerm's selection in that pane. Copy a Shift
   selection before clicking back into the app, or enable `copy-on-select`.
+- **Reading back while output streams**: scrolled up, a pane stays on the text you are reading while
+  a busy agent keeps printing below. A `↓ N new lines` pill counts what arrived. Click it, type, or
+  press Shift+End to return to the live bottom.
 - **Default Terminal Application**: register wagterm from *Settings → General* (per-user, no admin,
   one-click revert) and every console app you launch — `cmd` from Win+R, double-clicked `.exe`s —
   opens as an wagterm session via the ConPTY handoff, titled by the app.
