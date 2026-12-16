@@ -685,7 +685,11 @@ internal partial class Program
                 // app the terminal gained (ESC[I) or lost (ESC[O) focus, so it can pause/resume.
                 if (_windowActive != wasActive && _session is { } fs && fs.Emulator.FocusReporting)
                     SessionInput.TryWrite(fs, _windowActive ? "\x1b[I"u8 : "\x1b[O"u8);
-                if (_config.UnfocusedDim > 0) RequestRedraw();
+                if (_windowActive != wasActive)
+                {
+                    _cursorOn = true;   // a refocused window shows its cursor at once, not after half a blink
+                    RequestRedraw();    // the cursor (and the unfocused dim) follow window focus
+                }
                 if (_isQuickWindow && !_windowActive && _quickVisible && !_quickPinned
                     && (lParam == IntPtr.Zero || GetAncestor(lParam, 3 /* GA_ROOTOWNER */) != _hwnd)) DismissQuick(blur: true);
                 if (!_isQuickWindow && _windowActive && _frontmostId != Id) // this library window is frontmost

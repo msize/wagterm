@@ -1718,7 +1718,9 @@ internal partial class Program
     private bool _geoMax;
     private bool _wasMaximized;
     private bool _sizing;                 // inside an interactive resize drag (WM_ENTER/EXITSIZEMOVE)
-    private bool _windowActive = true;   // window focus state (drives unfocused-dim)
+    // Window focus state (drives unfocused-dim and the text cursor). Starts false: windows are created
+    // hidden, so WM_ACTIVATE establishes it; a quick host shown with SW_SHOWNOACTIVATE stays inactive.
+    private bool _windowActive;
 
     // ---- Fullscreen (F11 / toggle_fullscreen): borderless over the whole monitor ----
     private bool _fullscreen;

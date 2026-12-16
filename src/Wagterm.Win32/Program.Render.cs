@@ -356,7 +356,14 @@ internal partial class Program
             ? baseFmt
             : StyledFormat(baseFmt.FontSize, (style & CellAttributes.Bold) != 0, (style & CellAttributes.Italic) != 0);
 
-    private void RenderTerminal(ISession session, float ox, float oy, IDWriteTextFormat fmt, float cw, float ch, Pane? selPane = null)
+    /// <summary>Whether a terminal surface draws its text cursor: only the one that takes keystrokes,
+    /// so not a sibling in a split, not a pane under a cover, and none while the window is unfocused.</summary>
+    internal static bool ShowsCursor(bool windowActive, bool underCover, bool isInputTarget)
+        => windowActive && !underCover && isInputTarget;
+
+    /// <param name="showCursor">False hides the text cursor (see <see cref="ShowsCursor"/>).</param>
+    private void RenderTerminal(ISession session, float ox, float oy, IDWriteTextFormat fmt, float cw, float ch, Pane? selPane = null,
+        bool showCursor = true)
     {
         var rt = _rt!;
         var brush = _brush!;
@@ -578,7 +585,7 @@ internal partial class Program
                 }
             }
 
-            if (cursorVisible && off == 0)
+            if (showCursor && cursorVisible && off == 0)
             {
                 float cx = ox + cursorCol * cw, cy = oy + cursorRow * ch;
                 brush.Color = C4(_theme.Cursor);
@@ -675,7 +682,7 @@ internal partial class Program
             var (fmt, cw, ch) = Metrics(_cover.FontSize);
             // The scratch terminal keeps its owning session's watermark, so the pane isn't unidentified (#275).
             if (_coverKind == 1 && OwningSes(_cover) is { } scratchOwner) DrawWatermark(scratchOwner, ox, oy, cw0, ch0);
-            RenderTerminal(_cover.S, ox, oy, fmt, cw, ch, _cover);
+            RenderTerminal(_cover.S, ox, oy, fmt, cw, ch, _cover, showCursor: ShowsCursor(_windowActive, underCover: false, isInputTarget: true));
             DrawCoverBadge(rt, brush, ox + cw0, oy);
             if (_coverKind == 3 && _ovlOwner is { } fullOwner) DrawOverlayFooter(rt, brush, CoverRect(), fullOwner.Overlay);
         }
@@ -691,7 +698,7 @@ internal partial class Program
                 brush.Color = C4(_theme.DefaultBackground);                  // opaque panel
                 rt.FillRectangle(new Rect(fx, fy, fw, fh), brush);
                 var (fmt, cw, ch) = Metrics(_cover!.FontSize);
-                RenderTerminal(_cover.S, fx, fy, fmt, cw, ch, _cover);
+                RenderTerminal(_cover.S, fx, fy, fmt, cw, ch, _cover, showCursor: ShowsCursor(_windowActive, underCover: false, isInputTarget: true));
                 brush.Color = ChromeAccent;                                  // 1px frame
                 rt.DrawRectangle(new Rect(fx - 1f, fy - 1f, fw + 2f, fh + 2f), brush, 1f);
                 DrawCoverBadge(rt, brush, fx + fw, fy);
@@ -782,7 +789,8 @@ internal partial class Program
                 brush.Color = C4(_theme.DefaultBackground);
                 rt.FillRectangle(new Rect(ox, oy, pw, ph), brush);
             }
-            RenderTerminal(surface.S, ox, oy, fmt, cw, ch, surface);
+            bool cursor = ShowsCursor(_windowActive, underCover: _cover is not null, isInputTarget: ReferenceEquals(pane, ses.ActivePane));
+            RenderTerminal(surface.S, ox, oy, fmt, cw, ch, surface, showCursor: cursor);
             if (overlaid)
             {
                 DrawBadge(rt, brush, "overlay", ox + pw, oy, closeBox: false);

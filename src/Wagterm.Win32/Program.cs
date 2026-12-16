@@ -818,6 +818,9 @@ internal partial class Program : ISessionHost, IWindowHost
         if (_isQuickWindow) return; // auxiliary window is shown only by a deliberate summon
 
         ShowWindow(_hwnd, _argMaximized || (_geoValid && _geoMax) ? SW_MAXIMIZE : SW_SHOW);
+        // A window shown while another process holds the foreground is not activated and gets no
+        // WM_ACTIVATE; take the real state so it does not draw a cursor it has no keyboard for.
+        _windowActive = GetForegroundWindow() == _hwnd;
         if (_argFullscreen) { _argFullscreen = false; ToggleFullscreen(); }   // first window only
         _argMaximized = false;
         _wasMaximized = IsZoomed(_hwnd);
